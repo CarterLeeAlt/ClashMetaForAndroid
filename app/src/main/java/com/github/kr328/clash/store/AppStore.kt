@@ -16,6 +16,9 @@ class AppStore(context: Context) {
         defaultValue = -1,
     )
 
+    var lastExitReportedAt: Long by store.long(key = "last_exit_reported_at", defaultValue = 0)
+    var lastStopReported: String by store.string(key = "last_stop_reported", defaultValue = "")
+
     companion object {
         private const val FILE_NAME = "app"
     }

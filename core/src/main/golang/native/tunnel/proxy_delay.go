@@ -33,6 +33,22 @@ type ProxyDelayResult struct {
 	Error          *string `json:"error"`
 }
 
+type ProxyDelayCompletion struct {
+	Status string  `json:"status"`
+	Error  *string `json:"error"`
+}
+
+func CompleteProxyDelayTest(err error) ProxyDelayCompletion {
+	if err == nil {
+		return ProxyDelayCompletion{Status: "Completed"}
+	}
+	if errors.Is(err, context.Canceled) {
+		return ProxyDelayCompletion{Status: "Cancelled"}
+	}
+	message := err.Error()
+	return ProxyDelayCompletion{Status: "Failed", Error: &message}
+}
+
 type proxyDelaySnapshot struct {
 	result      ProxyDelayResult
 	completedAt time.Time

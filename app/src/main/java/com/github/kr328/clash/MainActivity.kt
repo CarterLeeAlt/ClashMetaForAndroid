@@ -16,6 +16,7 @@ import com.github.kr328.clash.common.constants.Intents
 import com.github.kr328.clash.common.util.intent
 import com.github.kr328.clash.common.util.ticker
 import com.github.kr328.clash.design.MainDesign
+import com.github.kr328.clash.log.RuntimeDiagnostics
 import com.github.kr328.clash.design.ui.ToastDuration
 import com.github.kr328.clash.util.startClashService
 import com.github.kr328.clash.util.stopClashService
@@ -36,6 +37,7 @@ class MainActivity : BaseActivity<MainDesign>() {
         setContentDesign(design)
 
         design.fetch()
+        RuntimeDiagnostics.collect(this)
 
         val ticker = ticker(TimeUnit.SECONDS.toMillis(1))
 

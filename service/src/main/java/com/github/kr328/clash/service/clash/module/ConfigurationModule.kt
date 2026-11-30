@@ -11,6 +11,7 @@ import com.github.kr328.clash.service.store.ServiceStore
 import com.github.kr328.clash.service.util.importedDir
 import com.github.kr328.clash.service.util.sendProfileLoaded
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.selects.select
 import java.util.*
 
@@ -70,7 +71,10 @@ class ConfigurationModule(service: Service) : Module<ConfigurationModule.LoadExc
                 service.sendProfileLoaded(current)
 
                 Log.d("Profile ${active.name} loaded")
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
+                Log.e("Profile load failed: ${e.message}", e)
                 return enqueueEvent(LoadException(e.message ?: "Unknown"))
             }
         }

@@ -11,6 +11,7 @@ import com.github.kr328.clash.service.util.cancelAndJoinBlocking
 import com.github.kr328.clash.service.util.sendClashStarted
 import com.github.kr328.clash.service.util.sendClashStopped
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
@@ -20,8 +21,13 @@ class ClashService : BaseService() {
         get() = this
 
     private var reason: String? = null
+    private var stopDescription = "Service destroyed"
 
-    private val runtime = clashRuntime {
+    private val runtime = clashRuntime(onFailure = {
+        reason = it.message ?: it.javaClass.simpleName
+        stopDescription = "Runtime failure"
+        stopSelf()
+    }) {
         val store = ServiceStore(self)
 
         val close = install(CloseModule(self))
@@ -41,9 +47,11 @@ class ClashService : BaseService() {
             while (isActive) {
                 val quit = select<Boolean> {
                     close.onEvent {
+                        stopDescription = "User requested stop"
                         true
                     }
                     config.onEvent {
+                        stopDescription = "Configuration load failed"
                         reason = it.message
 
                         true
@@ -55,7 +63,10 @@ class ClashService : BaseService() {
 
                 if (quit) break
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
+            stopDescription = "Proxy runtime failed"
             Log.e("Create clash runtime: ${e.message}", e)
 
             reason = e.message
@@ -81,6 +92,7 @@ class ClashService : BaseService() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        Log.i("ClashService start id=$startId restored=${intent == null}")
         sendClashStarted()
 
         return START_STICKY
@@ -97,7 +109,9 @@ class ClashService : BaseService() {
 
         cancelAndJoinBlocking()
 
-        Log.i("ClashService destroyed: ${reason ?: "successfully"}")
+        val description = "$stopDescription${reason?.let { ": $it" } ?: ""}"
+        ServiceStore(this).lastServiceStop = "${java.util.Date()}: Proxy stopped: $description"
+        Log.i("ClashService destroyed: $description")
 
         super.onDestroy()
     }

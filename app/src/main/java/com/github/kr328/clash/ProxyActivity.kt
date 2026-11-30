@@ -2,7 +2,8 @@ package com.github.kr328.clash
 
 import com.github.kr328.clash.common.util.intent
 import com.github.kr328.clash.core.Clash
-import com.github.kr328.clash.core.bridge.ClashException
+import android.os.RemoteException
+import com.github.kr328.clash.core.model.ProxyDelayCompletion
 import com.github.kr328.clash.core.model.ProxyDelayResult
 import com.github.kr328.clash.core.model.ProxyDelayStatus
 import com.github.kr328.clash.design.ProxyDesign
@@ -147,10 +148,19 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                                         val updates = Channel<ProxyDelayResult>(Channel.UNLIMITED)
                                         val request = launch {
                                             try {
-                                                withClash {
+                                                val completion = withClash {
                                                     testProxyGroup(names[index], IProxyDelayObserver { result ->
                                                         updates.trySend(result).isSuccess
                                                     })
+                                                }
+                                                when (completion.status) {
+                                                    ProxyDelayCompletion.Status.Completed -> Unit
+                                                    ProxyDelayCompletion.Status.Cancelled -> pendingStatus = ProxyDelayStatus.Untested
+                                                    ProxyDelayCompletion.Status.Failed -> {
+                                                        if (generation == expectedGeneration && delayRuns[index] === run) {
+                                                            design.showExceptionToast(requireNotNull(completion.error))
+                                                        }
+                                                    }
                                                 }
                                             } finally {
                                                 updates.close()
@@ -170,7 +180,8 @@ class ProxyActivity : BaseActivity<ProxyDesign>() {
                                 } catch (error: CancellationException) {
                                     pendingStatus = ProxyDelayStatus.Untested
                                     throw error
-                                } catch (error: ClashException) {
+                                } catch (error: RemoteException) {
+                                    pendingStatus = ProxyDelayStatus.Untested
                                     if (generation == expectedGeneration && delayRuns[index] === run) {
                                         design.showExceptionToast(error)
                                     }

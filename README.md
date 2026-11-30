@@ -18,6 +18,10 @@ Selector, URL-test and fallback group cards display the result of their currentl
 
 While the proxy service is running, successfully selecting a different node immediately closes all active TCP and UDP connections managed by the core, including direct connections and connections using other groups. New connections use the updated selection and the existing routing rules. The core and VPN stay running. Selecting the current node, a failed selection, or restoring saved selections when loading a profile keeps existing connections intact. A failed selection preserves the saved choice and the current UI selection. Interrupted applications reconnect according to their own retry behavior.
 
+### Runtime Diagnostics
+
+Opening the app or its log list saves new process-exit records reported by Android 11 and later, together with the most recent service stop reason, in the existing log history. Records include the process, time, system reason and original description. System termination, application crashes and explicit service stops can therefore be distinguished without relying on a live log capture. A system's description may contain vendor-specific codes whose meaning varies by device.
+
 [<img src="https://fdroid.gitlab.io/artwork/badge/get-it-on.png"
      alt="Get it on F-Droid"
      height="80">](https://f-droid.org/packages/com.github.metacubex.clash.meta/)

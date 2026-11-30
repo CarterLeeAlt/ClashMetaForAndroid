@@ -25,8 +25,13 @@ class TunService : VpnService(), CoroutineScope by CoroutineScope(Dispatchers.De
         get() = this
 
     private var reason: String? = null
+    private var stopDescription = "Service destroyed"
 
-    private val runtime = clashRuntime {
+    private val runtime = clashRuntime(onFailure = {
+        reason = it.message ?: it.javaClass.simpleName
+        stopDescription = "Runtime failure"
+        stopSelf()
+    }) {
         val store = ServiceStore(self)
 
         val close = install(CloseModule(self))
@@ -49,9 +54,11 @@ class TunService : VpnService(), CoroutineScope by CoroutineScope(Dispatchers.De
             while (isActive) {
                 val quit = select<Boolean> {
                     close.onEvent {
+                        stopDescription = "User requested stop"
                         true
                     }
                     config.onEvent {
+                        stopDescription = "Configuration load failed"
                         reason = it.message
 
                         true
@@ -67,7 +74,10 @@ class TunService : VpnService(), CoroutineScope by CoroutineScope(Dispatchers.De
 
                 if (quit) break
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
+            stopDescription = "VPN runtime failed"
             Log.e("Create clash runtime: ${e.message}", e)
 
             reason = e.message
@@ -95,6 +105,7 @@ class TunService : VpnService(), CoroutineScope by CoroutineScope(Dispatchers.De
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        Log.i("TunService start id=$startId restored=${intent == null}")
         sendClashStarted()
 
         return super.onStartCommand(intent, flags, startId)
@@ -109,9 +120,17 @@ class TunService : VpnService(), CoroutineScope by CoroutineScope(Dispatchers.De
 
         cancelAndJoinBlocking()
 
-        Log.i("TunService destroyed: ${reason ?: "successfully"}")
+        val description = "$stopDescription${reason?.let { ": $it" } ?: ""}"
+        ServiceStore(this).lastServiceStop = "${java.util.Date()}: VPN stopped: $description"
+        Log.i("TunService destroyed: $description")
 
         super.onDestroy()
+    }
+
+    override fun onRevoke() {
+        stopDescription = "VPN authorization revoked by system"
+        Log.w(stopDescription)
+        super.onRevoke()
     }
 
     override fun onTrimMemory(level: Int) {

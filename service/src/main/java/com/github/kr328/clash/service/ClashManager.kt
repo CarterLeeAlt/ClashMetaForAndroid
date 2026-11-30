@@ -66,7 +66,7 @@ class ClashManager(private val context: Context) : IClashManager,
         Clash.clearOverride(slot)
     }
 
-    override suspend fun testProxyGroup(group: String, observer: IProxyDelayObserver) {
+    override suspend fun testProxyGroup(group: String, observer: IProxyDelayObserver): ProxyDelayCompletion {
         val test = Clash.testProxyGroup(group) { result ->
             try {
                 observer.updateResult(result)
@@ -76,7 +76,7 @@ class ClashManager(private val context: Context) : IClashManager,
             }
         }
         try {
-            test.await()
+            return test.await()
         } finally {
             test.cancel()
         }

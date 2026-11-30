@@ -1,10 +1,13 @@
 package config
 
 import (
+	"context"
 	"os"
 	P "path"
 	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"cfa/native/app"
 	"cfa/native/tunnel"
@@ -14,6 +17,14 @@ import (
 	"github.com/metacubex/mihomo/hub"
 	"github.com/metacubex/mihomo/log"
 )
+
+var loadGeneration atomic.Uint64
+var applyMutex sync.Mutex
+
+// BeginLoad is called before dispatching the asynchronous native load.
+func BeginLoad() uint64 {
+	return loadGeneration.Add(1)
+}
 
 func logDns(cfg *config.RawConfig) {
 	bytes, err := yaml.Marshal(&cfg.DNS)
@@ -59,7 +70,7 @@ func Parse(rawConfig *config.RawConfig) (*config.Config, error) {
 	return cfg, nil
 }
 
-func Load(path string) error {
+func Load(path string, generation uint64) error {
 	rawCfg, err := UnmarshalAndPatch(path)
 	if err != nil {
 		log.Errorln("Load %s: %s", path, err.Error())
@@ -77,6 +88,11 @@ func Load(path string) error {
 	}
 
 	// like hub.Parse()
+	applyMutex.Lock()
+	defer applyMutex.Unlock()
+	if generation != loadGeneration.Load() {
+		return context.Canceled
+	}
 	tunnel.ResetProxyDelayTests()
 	hub.ApplyConfig(cfg)
 
@@ -88,6 +104,9 @@ func Load(path string) error {
 }
 
 func LoadDefault() {
+	applyMutex.Lock()
+	defer applyMutex.Unlock()
+	loadGeneration.Add(1)
 	cfg, err := config.Parse([]byte{})
 	if err != nil {
 		panic(err.Error())

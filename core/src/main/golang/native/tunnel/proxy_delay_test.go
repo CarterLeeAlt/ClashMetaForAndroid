@@ -67,6 +67,34 @@ func TestProxyDelayRetainsOutboundTimeoutType(t *testing.T) {
 	}
 }
 
+func TestProxyDelayCompletionDistinguishesCancellationAndFailure(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		err    error
+		status string
+	}{
+		{"completed", nil, "Completed"},
+		{"cancelled", context.Canceled, "Cancelled"},
+		{"wrapped cancellation", fmt.Errorf("probe: %w", context.Canceled), "Cancelled"},
+		{"same text is not cancellation", errors.New("context canceled"), "Failed"},
+		{"real failure", errors.New("group not found"), "Failed"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			result := CompleteProxyDelayTest(test.err)
+			if result.Status != test.status {
+				t.Fatalf("got %+v, want %s", result, test.status)
+			}
+			if test.status == "Failed" {
+				if result.Error == nil || *result.Error != test.err.Error() {
+					t.Fatalf("lost failure detail: %+v", result)
+				}
+			} else if result.Error != nil {
+				t.Fatalf("normal completion carries an error: %+v", result)
+			}
+		})
+	}
+}
+
 type changingDelayHistoryProxy struct {
 	C.Proxy
 	reads atomic.Int32

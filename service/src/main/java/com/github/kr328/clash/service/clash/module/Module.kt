@@ -9,6 +9,7 @@ import com.github.kr328.clash.common.compat.registerReceiverCompat
 import com.github.kr328.clash.common.constants.Permissions
 import com.github.kr328.clash.common.log.Log
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.selects.SelectClause1
@@ -62,6 +63,11 @@ abstract class Module<E>(val service: Service) {
             Log.d("$moduleName: initialize")
 
             run()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e("$moduleName failed: ${e.message}", e)
+            throw e
         } finally {
             withContext(NonCancellable) {
                 receivers.forEach {

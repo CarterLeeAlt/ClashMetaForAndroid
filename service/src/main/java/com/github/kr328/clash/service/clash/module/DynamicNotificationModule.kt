@@ -13,6 +13,7 @@ import com.github.kr328.clash.common.constants.Components
 import com.github.kr328.clash.common.constants.Intents
 import com.github.kr328.clash.common.util.ticker
 import com.github.kr328.clash.core.Clash
+import com.github.kr328.clash.common.log.Log
 import com.github.kr328.clash.core.util.trafficDownload
 import com.github.kr328.clash.core.util.trafficUpload
 import com.github.kr328.clash.service.R
@@ -42,6 +43,7 @@ class DynamicNotificationModule(service: Service) : Module<Unit>(service) {
         )
 
     private val notificationManager = NotificationManagerCompat.from(service)
+    private var permissionFailureReported = false
 
     private fun update() {
         val now = Clash.queryTrafficNow()
@@ -67,7 +69,15 @@ class DynamicNotificationModule(service: Service) : Module<Unit>(service) {
             )
             .build()
 
-        notificationManager.notify(R.id.nf_clash_status, notification)
+        try {
+            notificationManager.notify(R.id.nf_clash_status, notification)
+            permissionFailureReported = false
+        } catch (e: SecurityException) {
+            if (!permissionFailureReported) {
+                Log.w("Notification update denied; VPN remains active", e)
+                permissionFailureReported = true
+            }
+        }
     }
 
     override suspend fun run() = coroutineScope {

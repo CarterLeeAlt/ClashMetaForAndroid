@@ -185,17 +185,15 @@ Java_com_github_kr328_clash_core_bridge_Bridge_nativeQueryGroup(JNIEnv *env, job
 
 JNIEXPORT void JNICALL
 Java_com_github_kr328_clash_core_bridge_Bridge_nativeTestProxyGroup(JNIEnv *env, jobject thiz,
-                                                                  jobject completable,
                                                                   jobject callback,
                                                                   jlong id,
                                                                   jstring name) {
     TRACE_METHOD();
 
-    jobject _completable = new_global(completable);
     jobject _callback = new_global(callback);
     scoped_string _name = get_string(name);
 
-    testProxyGroup(_completable, _callback, (int64_t) id, _name);
+    testProxyGroup(_callback, (int64_t) id, _name);
 }
 
 JNIEXPORT void JNICALL
@@ -413,6 +411,7 @@ static jmethodID m_clash_exception;
 static jmethodID m_fetch_callback_report;
 static jmethodID m_fetch_callback_complete;
 static jmethodID m_proxy_delay_callback_report;
+static jmethodID m_proxy_delay_callback_complete;
 static jmethodID m_open;
 static jmethodID m_get_message;
 static jclass c_clash_exception;
@@ -516,6 +515,19 @@ static int call_proxy_delay_callback_report_impl(void *callback, const char *res
     return accepted != JNI_FALSE;
 }
 
+static void call_proxy_delay_callback_complete_impl(void *callback, const char *result_json) {
+    TRACE_METHOD();
+    ATTACH_JNI();
+    if ((*env)->PushLocalFrame(env, 4) < 0) {
+        jni_catch_exception(env);
+        return;
+    }
+    (*env)->CallVoidMethod(env, (jobject) callback, m_proxy_delay_callback_complete,
+                           new_string(result_json));
+    jni_catch_exception(env);
+    (*env)->PopLocalFrame(env, NULL);
+}
+
 static int call_logcat_interface_received_impl(void *callback, const char *payload) {
     TRACE_METHOD();
 
@@ -606,6 +618,8 @@ JNI_OnLoad(JavaVM *vm, void *reserved) {
                                             "(Ljava/lang/String;)V");
     m_proxy_delay_callback_report = find_method(c_proxy_delay_callback, "report",
                                                 "(Ljava/lang/String;)Z");
+    m_proxy_delay_callback_complete = find_method(c_proxy_delay_callback, "complete",
+                                                  "(Ljava/lang/String;)V");
     m_completable_complete_exceptionally = find_method(c_completable, "completeExceptionally",
                                                        "(Ljava/lang/Throwable;)Z");
     m_logcat_interface_received = find_method(c_logcat_interface, "received",
@@ -631,6 +645,7 @@ JNI_OnLoad(JavaVM *vm, void *reserved) {
     fetch_report_func = &call_fetch_callback_report_impl;
     fetch_complete_func = &call_fetch_callback_complete_impl;
     proxy_delay_report_func = &call_proxy_delay_callback_report_impl;
+    proxy_delay_complete_func = &call_proxy_delay_callback_complete_impl;
     logcat_received_func = &call_logcat_interface_received_impl;
     open_content_func = &open_content_impl;
     release_object_func = &release_jni_object_impl;

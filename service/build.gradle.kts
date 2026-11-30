@@ -5,6 +5,11 @@ plugins {
     id("com.google.devtools.ksp")
 }
 
+android {
+    testBuildType = "release"
+    defaultConfig.testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+}
+
 dependencies {
     implementation(project(":core"))
     implementation(project(":common"))
@@ -19,6 +24,8 @@ dependencies {
     implementation(libs.androidx.room.ktx)
     implementation(libs.kaidl.runtime)
     implementation(libs.rikkax.multiprocess)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.junit)
 }
 
 afterEvaluate {

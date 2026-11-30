@@ -1,0 +1,6 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application android:name="com.github.kr328.clash.service.StabilityTestApplication">
+        <service android:name="com.github.kr328.clash.service.ProxyDelayTestService"
+            android:exported="false" android:process=":stability_test" />
+    </application>
+</manifest>

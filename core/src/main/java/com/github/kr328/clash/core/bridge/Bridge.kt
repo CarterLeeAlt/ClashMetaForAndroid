@@ -26,7 +26,6 @@ object Bridge {
     external fun nativeQueryGroupNames(excludeNotSelectable: Boolean): String
     external fun nativeQueryGroup(name: String, sort: String): String?
     external fun nativeTestProxyGroup(
-        completable: CompletableDeferred<Unit>,
         callback: ProxyDelayCallback,
         id: Long,
         name: String

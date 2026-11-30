@@ -18,7 +18,10 @@ interface ClashRuntime {
     fun requestGc()
 }
 
-fun CoroutineScope.clashRuntime(block: suspend ClashRuntimeScope.() -> Unit): ClashRuntime {
+fun CoroutineScope.clashRuntime(
+    onFailure: (Exception) -> Unit,
+    block: suspend ClashRuntimeScope.() -> Unit
+): ClashRuntime {
     return object : ClashRuntime {
         override fun launch() {
             launch(Dispatchers.IO) {
@@ -26,26 +29,27 @@ fun CoroutineScope.clashRuntime(block: suspend ClashRuntimeScope.() -> Unit): Cl
                     Log.d("ClashRuntime: initialize")
 
                     try {
-                        val modules = mutableListOf<Module<*>>()
-
                         Clash.reset()
                         Clash.clearOverride(Clash.OverrideSlot.Session)
 
-                        val scope = object : ClashRuntimeScope {
-                            override fun <E, T : Module<E>> install(module: T): T {
-                                launch {
-                                    modules.add(module)
-
-                                    module.execute()
+                        coroutineScope {
+                            val scope = object : ClashRuntimeScope {
+                                override fun <E, T : Module<E>> install(module: T): T {
+                                    launch { module.execute() }
+                                    return module
                                 }
-
-                                return module
                             }
-                        }
-
-                        scope.block()
-
-                        cancel()
+                            try {
+                                scope.block()
+                            } finally {
+                                coroutineContext.cancelChildren()
+                            }
+                        } // Join module cleanup before resetting their shared core.
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.e("ClashRuntime failed: ${e.message}", e)
+                        onFailure(e)
                     } finally {
                         withContext(NonCancellable) {
                             Clash.reset()

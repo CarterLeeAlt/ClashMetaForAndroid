@@ -121,11 +121,16 @@ object Clash {
             ?: ProxyGroup("Unknown", emptyList(), "")
     }
 
-    fun testProxyGroup(name: String, report: (ProxyDelayResult) -> Boolean): CompletableDeferred<Unit> {
-        val result = CompletableDeferred<Unit>()
+    fun testProxyGroup(name: String, report: (ProxyDelayResult) -> Boolean): CompletableDeferred<ProxyDelayCompletion> {
+        val result = CompletableDeferred<ProxyDelayCompletion>()
         val id = proxyDelayTestId.incrementAndGet()
-        Bridge.nativeTestProxyGroup(result, ProxyDelayCallback { json ->
-            report(Json.decodeFromString(ProxyDelayResult.serializer(), json))
+        Bridge.nativeTestProxyGroup(object : ProxyDelayCallback {
+            override fun report(resultJson: String): Boolean =
+                report(Json.decodeFromString(ProxyDelayResult.serializer(), resultJson))
+
+            override fun complete(resultJson: String) {
+                result.complete(Json.decodeFromString(ProxyDelayCompletion.serializer(), resultJson))
+            }
         }, id, name)
         result.invokeOnCompletion { error ->
             if (error != null) Bridge.nativeCancelProxyDelayTest(id)

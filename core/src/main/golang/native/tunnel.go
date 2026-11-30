@@ -66,16 +66,15 @@ func queryGroup(name C.c_string, sortMode C.c_string) *C.char {
 }
 
 //export testProxyGroup
-func testProxyGroup(completable, callback unsafe.Pointer, id C.int64_t, name C.c_string) {
+func testProxyGroup(callback unsafe.Pointer, id C.int64_t, name C.c_string) {
 	ctx := tunnel.StartProxyDelayTest(int64(id))
 	go func(name string) {
-		defer C.release_object(completable)
 		defer C.release_object(callback)
 		defer tunnel.FinishProxyDelayTest(int64(id))
 		err := tunnel.TestProxyGroup(ctx, name, func(result tunnel.ProxyDelayResult) bool {
 			return C.proxy_delay_report(callback, marshalJson(result)) != 0
 		})
-		C.complete(completable, marshalString(err))
+		C.proxy_delay_complete(callback, marshalJson(tunnel.CompleteProxyDelayTest(err)))
 	}(C.GoString(name))
 }
 

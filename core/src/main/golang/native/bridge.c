@@ -12,6 +12,7 @@ void (*fetch_report_func)(void *fetch_callback, const char *status_json);
 void (*fetch_complete_func)(void *fetch_callback, const char *error);
 
 int (*proxy_delay_report_func)(void *callback, const char *result_json);
+void (*proxy_delay_complete_func)(void *callback, const char *result_json);
 
 int (*logcat_received_func)(void *logcat_interface, const char *payload);
 
@@ -66,6 +67,12 @@ int proxy_delay_report(void *callback, char *result_json) {
     int accepted = proxy_delay_report_func(callback, result_json);
     free(result_json);
     return accepted;
+}
+
+void proxy_delay_complete(void *callback, char *result_json) {
+    TRACE_METHOD();
+    proxy_delay_complete_func(callback, result_json);
+    free(result_json);
 }
 
 int logcat_received(void *logcat_interface, char *payload) {

@@ -4,6 +4,7 @@ import com.github.kr328.clash.common.util.intent
 import com.github.kr328.clash.common.util.setFileName
 import com.github.kr328.clash.design.LogsDesign
 import com.github.kr328.clash.design.model.LogFile
+import com.github.kr328.clash.log.RuntimeDiagnostics
 import com.github.kr328.clash.util.logsDir
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
@@ -22,6 +23,7 @@ class LogsActivity : BaseActivity<LogsDesign>() {
                 events.onReceive {
                     when (it) {
                         Event.ActivityStart -> {
+                            RuntimeDiagnostics.collect(this@LogsActivity)
                             val files = withContext(Dispatchers.IO) {
                                 loadFiles()
                             }

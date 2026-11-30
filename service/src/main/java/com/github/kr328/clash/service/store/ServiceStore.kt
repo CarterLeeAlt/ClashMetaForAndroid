@@ -20,6 +20,8 @@ class ServiceStore(context: Context) {
         to = { it?.toString() ?: "" }
     )
 
+    var lastServiceStop: String by store.string(key = "last_service_stop", defaultValue = "")
+
     var bypassPrivateNetwork: Boolean by store.boolean(
         key = "bypass_private_network",
         defaultValue = true
