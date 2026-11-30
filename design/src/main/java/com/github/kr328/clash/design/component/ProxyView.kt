@@ -120,18 +120,19 @@ class ProxyView(
 
         paint.textSize = state.config.textSize
 
-        // measure delay text bounds
-        val delayCount = paint.breakText(
-            state.delayText,
-            false,
-            (width - state.config.layoutPadding * 2 - state.config.contentPadding * 2)
-                .coerceAtLeast(0f),
-            null
-        )
+        // Keep the complete status visible in narrow node cards.
+        val delayAvailableWidth = (width - state.config.layoutPadding * 2 - state.config.contentPadding * 2)
+            .coerceAtLeast(0f)
+        val delayTextSize = state.config.textSize *
+            (delayAvailableWidth / paint.measureText(state.delayText).coerceAtLeast(1f)).coerceAtMost(1f)
+        paint.textSize = delayTextSize
+        val delayCount = state.delayText.length
 
         state.paint.getTextBounds(state.delayText, 0, delayCount, state.rect)
 
-        val delayWidth = state.rect.width()
+        val delayWidth = paint.measureText(state.delayText)
+
+        paint.textSize = state.config.textSize
 
         val mainTextWidth = (width -
                 state.config.layoutPadding * 2 -
@@ -169,9 +170,12 @@ class ProxyView(
         // draw delay
         canvas.apply {
             val x = width - state.config.layoutPadding - state.config.contentPadding - delayWidth
-            val y = height / 2f - textOffset
-
+            paint.textSize = delayTextSize
+            paint.color = state.delayColor
+            val y = height / 2f - (paint.descent() + paint.ascent()) / 2
             drawText(state.delayText, 0, delayCount, x, y, paint)
+            paint.textSize = state.config.textSize
+            paint.color = state.controls
         }
 
         // draw title

@@ -6,6 +6,18 @@ A Graphical user interface of [Clash.Meta](https://github.com/MetaCubeX/Clash.Me
 
 Feature of [Clash.Meta](https://github.com/MetaCubeX/Clash.Meta)
 
+### Node Delay Test
+
+The node list tests each displayed proxy against `https://www.youtube.com/generate_204`, with a 5-second timeout per proxy and at most 10 concurrent manual requests. Each completed result appears immediately in every group containing the same node. Testing state and cancellation are also shared across those groups. Labels use English in every app language: successful requests show only their delay as ASCII digits, with milliseconds as the implicit unit; failures show red `ERR`, and timeouts show red `T/O`. Untested and pending nodes have no delay label. Reject and reject-drop outbounds, including selector groups whose selected exit rejects traffic, stay blank until processed by a manual test, then show `N/A` in the normal text color without making a network request or recording a failure. Starting another test clears their previous label along with other pending results. Failure details and elapsed time are available in the application log.
+
+Automatic health checks use URLs and intervals set in the active profile; groups without a configured or inherited URL use `https://www.youtube.com/generate_204` by default. Loading another profile cancels pending manual tests and clears their results.
+
+Selector, URL-test and fallback group cards display the result of their currently selected node, following nested selections to the actual outbound. Each core snapshot resolves a selection and reads a target's history once. Every card referring to that target reads the same display-state object, including cards being rebuilt on the same page. Groups and their selected node share one manual probe per batch and one result; a selection change immediately binds the card to the new node's state. Results still arriving for the old node update that node only. Load-balance groups have no unique selected outbound and retain their own probe result.
+
+### Manual Node Switching
+
+While the proxy service is running, successfully selecting a different node immediately closes all active TCP and UDP connections managed by the core, including direct connections and connections using other groups. New connections use the updated selection and the existing routing rules. The core and VPN stay running. Selecting the current node, a failed selection, or restoring saved selections when loading a profile keeps existing connections intact. A failed selection preserves the saved choice and the current UI selection. Interrupted applications reconnect according to their own retry behavior.
+
 [<img src="https://fdroid.gitlab.io/artwork/badge/get-it-on.png"
      alt="Get it on F-Droid"
      height="80">](https://f-droid.org/packages/com.github.metacubex.clash.meta/)

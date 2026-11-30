@@ -184,15 +184,26 @@ Java_com_github_kr328_clash_core_bridge_Bridge_nativeQueryGroup(JNIEnv *env, job
 }
 
 JNIEXPORT void JNICALL
-Java_com_github_kr328_clash_core_bridge_Bridge_nativeHealthCheck(JNIEnv *env, jobject thiz,
-                                                                 jobject completable,
-                                                                 jstring name) {
+Java_com_github_kr328_clash_core_bridge_Bridge_nativeTestProxyGroup(JNIEnv *env, jobject thiz,
+                                                                  jobject completable,
+                                                                  jobject callback,
+                                                                  jlong id,
+                                                                  jstring name) {
     TRACE_METHOD();
 
     jobject _completable = new_global(completable);
+    jobject _callback = new_global(callback);
     scoped_string _name = get_string(name);
 
-    healthCheck(_completable, _name);
+    testProxyGroup(_completable, _callback, (int64_t) id, _name);
+}
+
+JNIEXPORT void JNICALL
+Java_com_github_kr328_clash_core_bridge_Bridge_nativeCancelProxyDelayTest(JNIEnv *env, jobject thiz,
+                                                                       jlong id) {
+    TRACE_METHOD();
+
+    cancelProxyDelayTest((int64_t) id);
 }
 
 JNIEXPORT void JNICALL
@@ -204,13 +215,14 @@ Java_com_github_kr328_clash_core_bridge_Bridge_nativeHealthCheckAll(JNIEnv *env,
 
 JNIEXPORT jboolean JNICALL
 Java_com_github_kr328_clash_core_bridge_Bridge_nativePatchSelector(JNIEnv *env, jobject thiz,
-                                                                   jstring selector, jstring name) {
+                                                                   jstring selector, jstring name,
+                                                                   jboolean close_connections) {
     TRACE_METHOD();
 
     scoped_string _selector = get_string(selector);
     scoped_string _name = get_string(name);
 
-    return (jboolean) patchSelector(_selector, _name);
+    return (jboolean) patchSelector(_selector, _name, (int) close_connections);
 }
 
 JNIEXPORT void JNICALL
@@ -400,6 +412,7 @@ static jmethodID m_logcat_interface_received;
 static jmethodID m_clash_exception;
 static jmethodID m_fetch_callback_report;
 static jmethodID m_fetch_callback_complete;
+static jmethodID m_proxy_delay_callback_report;
 static jmethodID m_open;
 static jmethodID m_get_message;
 static jclass c_clash_exception;
@@ -483,6 +496,26 @@ static void call_fetch_callback_complete_impl(void *fetch_callback, const char *
                            (jstring) _error);
 }
 
+static int call_proxy_delay_callback_report_impl(void *callback, const char *result_json) {
+    TRACE_METHOD();
+
+    ATTACH_JNI();
+
+    if ((*env)->PushLocalFrame(env, 4) < 0) {
+        jni_catch_exception(env);
+        return 0;
+    }
+    jstring result = new_string(result_json);
+    jboolean accepted = (*env)->CallBooleanMethod(env, (jobject) callback,
+                                                 m_proxy_delay_callback_report, result);
+    int failed = jni_catch_exception(env);
+    (*env)->PopLocalFrame(env, NULL);
+    if (failed) {
+        return 0;
+    }
+    return accepted != JNI_FALSE;
+}
+
 static int call_logcat_interface_received_impl(void *callback, const char *payload) {
     TRACE_METHOD();
 
@@ -554,6 +587,7 @@ JNI_OnLoad(JavaVM *vm, void *reserved) {
     jclass c_tun_interface = find_class("com/github/kr328/clash/core/bridge/TunInterface");
     jclass c_completable = find_class("kotlinx/coroutines/CompletableDeferred");
     jclass c_fetch_callback = find_class("com/github/kr328/clash/core/bridge/FetchCallback");
+    jclass c_proxy_delay_callback = find_class("com/github/kr328/clash/core/bridge/ProxyDelayCallback");
     jclass c_logcat_interface = find_class("com/github/kr328/clash/core/bridge/LogcatInterface");
     jclass _c_clash_exception = find_class("com/github/kr328/clash/core/bridge/ClashException");
     jclass _c_content = find_class("com/github/kr328/clash/core/bridge/Content");
@@ -570,6 +604,8 @@ JNI_OnLoad(JavaVM *vm, void *reserved) {
                                           "(Ljava/lang/String;)V");
     m_fetch_callback_complete = find_method(c_fetch_callback, "complete",
                                             "(Ljava/lang/String;)V");
+    m_proxy_delay_callback_report = find_method(c_proxy_delay_callback, "report",
+                                                "(Ljava/lang/String;)Z");
     m_completable_complete_exceptionally = find_method(c_completable, "completeExceptionally",
                                                        "(Ljava/lang/Throwable;)Z");
     m_logcat_interface_received = find_method(c_logcat_interface, "received",
@@ -594,6 +630,7 @@ JNI_OnLoad(JavaVM *vm, void *reserved) {
     complete_func = &call_completable_complete_impl;
     fetch_report_func = &call_fetch_callback_report_impl;
     fetch_complete_func = &call_fetch_callback_complete_impl;
+    proxy_delay_report_func = &call_proxy_delay_callback_report_impl;
     logcat_received_func = &call_logcat_interface_received_impl;
     open_content_func = &open_content_impl;
     release_object_func = &release_jni_object_impl;

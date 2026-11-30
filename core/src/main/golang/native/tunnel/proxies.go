@@ -3,12 +3,12 @@ package tunnel
 import (
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/dlclark/regexp2"
 
 	"github.com/metacubex/mihomo/adapter/outboundgroup"
 	C "github.com/metacubex/mihomo/constant"
-	"github.com/metacubex/mihomo/constant/provider"
 	"github.com/metacubex/mihomo/log"
 	"github.com/metacubex/mihomo/tunnel"
 )
@@ -22,12 +22,14 @@ const (
 )
 
 type Proxy struct {
-	Name     string `json:"name"`
-	Title    string `json:"title"`
-	Subtitle string `json:"subtitle"`
-	Type     string `json:"type"`
-	Delay    int    `json:"delay"`
-	IsGroup  bool   `json:"isGroup"`
+	Name        string   `json:"name"`
+	Title       string   `json:"title"`
+	Subtitle    string   `json:"subtitle"`
+	Type        string   `json:"type"`
+	Delay       int      `json:"delay"`
+	DelayStatus string   `json:"delayStatus"`
+	IsGroup     bool     `json:"isGroup"`
+	DelayChain  []string `json:"delayChain"`
 }
 
 type ProxyGroup struct {
@@ -98,8 +100,18 @@ func QueryProxyGroup(name string, sortMode SortMode, uiSubtitlePattern *regexp2.
 		return nil
 	}
 
-	proxies := convertProxies(g.Proxies(), uiSubtitlePattern)
-	// 	proxies := collectProviders(g.Providers(), uiSubtitlePattern)
+	bindings := make(map[C.Proxy]proxyDelayBinding)
+	var now string
+	switch p.Type() {
+	case C.Selector, C.URLTest, C.Fallback:
+		binding := resolveProxyDelayTarget(p, bindings)
+		if len(binding.chain) > 1 {
+			now = binding.chain[1]
+		}
+	default:
+		now = g.Now()
+	}
+	proxies := convertProxies(g.Proxies(), uiSubtitlePattern, bindings)
 
 	switch sortMode {
 	case Title:
@@ -115,6 +127,9 @@ func QueryProxyGroup(name string, sortMode SortMode, uiSubtitlePattern *regexp2.
 		wrapper := &sortableProxyList{
 			list: proxies,
 			less: func(a, b *Proxy) bool {
+				if a.DelayStatus != delaySuccess || b.DelayStatus != delaySuccess {
+					return a.DelayStatus == delaySuccess && b.DelayStatus != delaySuccess
+				}
 				return a.Delay < b.Delay
 			},
 		}
@@ -126,12 +141,17 @@ func QueryProxyGroup(name string, sortMode SortMode, uiSubtitlePattern *regexp2.
 
 	return &ProxyGroup{
 		Type:    g.Type().String(),
-		Now:     g.Now(),
+		Now:     now,
 		Proxies: proxies,
 	}
 }
 
-func PatchSelector(selector, name string) bool {
+var proxySelectionMutex sync.Mutex
+
+func PatchSelector(selector, name string, closeConnections bool) bool {
+	proxySelectionMutex.Lock()
+	defer proxySelectionMutex.Unlock()
+
 	p := tunnel.Proxies()[selector]
 
 	if p == nil {
@@ -154,19 +174,29 @@ func PatchSelector(selector, name string) bool {
 		return false
 	}
 
+	if g.Now() == name {
+		return true
+	}
+
 	if err := s.Set(name); err != nil {
 		log.Warnln("Patch selector `%s`: %s", selector, err.Error())
+		return false
+	}
+
+	if closeConnections {
+		CloseAllConnections()
 	}
 
 	log.Infoln("Patch selector %s -> %s", selector, name)
-
-	closeConnByGroup(selector)
-
 	return true
 }
 
-func convertProxies(proxies []C.Proxy, uiSubtitlePattern *regexp2.Regexp) []*Proxy {
+func convertProxies(proxies []C.Proxy, uiSubtitlePattern *regexp2.Regexp, bindings map[C.Proxy]proxyDelayBinding) []*Proxy {
 	result := make([]*Proxy, 0, 128)
+	delays := make(map[C.Proxy]struct {
+		delay  int
+		status string
+	})
 
 	for _, p := range proxies {
 		name := p.Name()
@@ -183,66 +213,24 @@ func convertProxies(proxies []C.Proxy, uiSubtitlePattern *regexp2.Regexp) []*Pro
 				}
 			}
 		}
-		testURL := "https://www.gstatic.com/generate_204"
-		for k := range p.ExtraDelayHistories() {
-			if len(k) > 0 {
-				testURL = k
-				break
-			}
+		binding := resolveProxyDelayTarget(p, bindings)
+		delay, exists := delays[binding.target]
+		if !exists {
+			delay.delay, delay.status = queryProxyDelayTarget(binding.target)
+			delays[binding.target] = delay
 		}
 		_, isGroup := p.Adapter().(outboundgroup.ProxyGroup)
 
 		result = append(result, &Proxy{
-			Name:     name,
-			Title:    strings.TrimSpace(title),
-			Subtitle: strings.TrimSpace(subtitle),
-			Type:     p.Type().String(),
-			Delay:    int(p.LastDelayForTestUrl(testURL)),
-			IsGroup:  isGroup,
+			Name:        name,
+			Title:       strings.TrimSpace(title),
+			Subtitle:    strings.TrimSpace(subtitle),
+			Type:        p.Type().String(),
+			Delay:       delay.delay,
+			DelayStatus: delay.status,
+			IsGroup:     isGroup,
+			DelayChain:  binding.chain,
 		})
 	}
-	return result
-}
-
-func collectProviders(providers []provider.ProxyProvider, uiSubtitlePattern *regexp2.Regexp) []*Proxy {
-	result := make([]*Proxy, 0, 128)
-
-	for _, p := range providers {
-		for _, px := range p.Proxies() {
-			name := px.Name()
-			title := name
-			subtitle := px.Type().String()
-
-			if uiSubtitlePattern != nil {
-				if _, ok := px.Adapter().(outboundgroup.ProxyGroup); !ok {
-					runes := []rune(name)
-					match, err := uiSubtitlePattern.FindRunesMatch(runes)
-					if err == nil && match != nil {
-						title = string(runes[:match.Index]) + string(runes[match.Index+match.Length:])
-						subtitle = string(runes[match.Index : match.Index+match.Length])
-					}
-				}
-			}
-
-			testURL := "https://www.gstatic.com/generate_204"
-			for k := range px.ExtraDelayHistories() {
-				if len(k) > 0 {
-					testURL = k
-					break
-				}
-			}
-			_, isGroup := px.Adapter().(outboundgroup.ProxyGroup)
-
-			result = append(result, &Proxy{
-				Name:     name,
-				Title:    strings.TrimSpace(title),
-				Subtitle: strings.TrimSpace(subtitle),
-				Type:     px.Type().String(),
-				Delay:    int(px.LastDelayForTestUrl(testURL)),
-				IsGroup:  isGroup,
-			})
-		}
-	}
-
 	return result
 }

@@ -19,6 +19,8 @@ extern void (*fetch_report_func)(void *fetch_callback, const char *status_json);
 
 extern void (*fetch_complete_func)(void *fetch_callback, const char *error);
 
+extern int (*proxy_delay_report_func)(void *callback, const char *result_json);
+
 extern int (*logcat_received_func)(void *logcat_interface, const char *payload);
 
 extern void (*release_object_func)(void *obj);
@@ -35,6 +37,8 @@ extern void complete(void *obj, char *error);
 extern void fetch_complete(void *completable, char *exception);
 
 extern void fetch_report(void *fetch_callback, char *status_json);
+
+extern int proxy_delay_report(void *callback, char *result_json);
 
 extern int logcat_received(void *logcat_interface, char *payload);
 

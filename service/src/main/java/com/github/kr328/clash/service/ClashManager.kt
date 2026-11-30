@@ -1,6 +1,7 @@
 package com.github.kr328.clash.service
 
 import android.content.Context
+import android.os.RemoteException
 import com.github.kr328.clash.common.log.Log
 import com.github.kr328.clash.core.Clash
 import com.github.kr328.clash.core.model.*
@@ -8,6 +9,7 @@ import com.github.kr328.clash.service.data.Selection
 import com.github.kr328.clash.service.data.SelectionDao
 import com.github.kr328.clash.service.remote.IClashManager
 import com.github.kr328.clash.service.remote.ILogObserver
+import com.github.kr328.clash.service.remote.IProxyDelayObserver
 import com.github.kr328.clash.service.store.ServiceStore
 import com.github.kr328.clash.service.util.sendOverrideChanged
 import kotlinx.coroutines.*
@@ -47,14 +49,10 @@ class ClashManager(private val context: Context) : IClashManager,
     }
 
     override fun patchSelector(group: String, name: String): Boolean {
-        return Clash.patchSelector(group, name).also {
+        return Clash.patchSelector(group, name, closeConnections = StatusProvider.serviceRunning).also { selected ->
+            if (!selected) return@also
             val current = store.activeProfile ?: return@also
-
-            if (it) {
-                SelectionDao().setSelected(Selection(current, group, name))
-            } else {
-                SelectionDao().removeSelected(current, group)
-            }
+            SelectionDao().setSelected(Selection(current, group, name))
         }
     }
 
@@ -68,8 +66,20 @@ class ClashManager(private val context: Context) : IClashManager,
         Clash.clearOverride(slot)
     }
 
-    override suspend fun healthCheck(group: String) {
-        return Clash.healthCheck(group).await()
+    override suspend fun testProxyGroup(group: String, observer: IProxyDelayObserver) {
+        val test = Clash.testProxyGroup(group) { result ->
+            try {
+                observer.updateResult(result)
+            } catch (error: RemoteException) {
+                Log.w("Proxy delay observer disconnected: ${error.message}")
+                false
+            }
+        }
+        try {
+            test.await()
+        } finally {
+            test.cancel()
+        }
     }
 
     override suspend fun updateProvider(type: Provider.Type, name: String) {

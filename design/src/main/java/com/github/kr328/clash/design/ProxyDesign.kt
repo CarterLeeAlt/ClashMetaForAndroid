@@ -5,7 +5,9 @@ import android.content.res.ColorStateList
 import android.view.View
 import android.widget.Toast
 import androidx.viewpager2.widget.ViewPager2
-import com.github.kr328.clash.core.model.Proxy
+import com.github.kr328.clash.core.model.ProxyGroup
+import com.github.kr328.clash.core.model.ProxyDelayResult
+import com.github.kr328.clash.core.model.ProxyDelayStatus
 import com.github.kr328.clash.core.model.TunnelState
 import com.github.kr328.clash.design.adapter.ProxyAdapter
 import com.github.kr328.clash.design.adapter.ProxyPageAdapter
@@ -55,32 +57,48 @@ class ProxyDesign(
     private var horizontalScrolling = false
     private val verticalBottomScrolled: Boolean
         get() = adapter.states[binding.pagesView.currentItem].bottom
-    private var urlTesting: Boolean
+    private val urlTesting: Boolean
         get() = adapter.states[binding.pagesView.currentItem].urlTesting
-        set(value) {
-            adapter.states[binding.pagesView.currentItem].urlTesting = value
-        }
 
     override val root: View = binding.root
 
-    suspend fun updateGroup(
-        position: Int,
-        proxies: List<Proxy>,
-        selectable: Boolean,
-        parent: ProxyState,
-        links: Map<String, ProxyState>
-    ) {
-        adapter.updateAdapter(position, proxies, selectable, parent, links)
+    fun beginDelayQuery(): Long = adapter.beginDelayQuery()
 
-        adapter.states[position].urlTesting = false
+    fun resetDelayResults() {
+        adapter.resetDelayResults()
+    }
+
+    fun selectDelayTarget(group: String, name: String) {
+        adapter.selectDelayTarget(group, name)
+    }
+
+    fun updateGroup(
+        position: Int,
+        groupName: String,
+        group: ProxyGroup,
+        parent: ProxyState,
+        links: Map<String, ProxyState>,
+        queryRevision: Long
+    ) {
+        adapter.updateAdapter(position, groupName, group, parent, links, queryRevision)
 
         updateUrlTestButtonStatus()
     }
 
-    suspend fun requestRedrawVisible() {
-        withContext(Dispatchers.Main) {
-            adapter.requestRedrawVisible()
-        }
+    fun beginDelayTest(position: Int) {
+        adapter.states[position].urlTesting = true
+        adapter.beginDelayTest(position)
+        updateUrlTestButtonStatus()
+    }
+
+    fun updateDelayResult(position: Int, result: ProxyDelayResult) {
+        adapter.updateDelayResult(position, result)
+    }
+
+    fun finishDelayTest(position: Int, pendingStatus: ProxyDelayStatus) {
+        adapter.finishDelayTest(position, pendingStatus)
+        adapter.states[position].urlTesting = false
+        updateUrlTestButtonStatus()
     }
 
     suspend fun showModeSwitchTips() {
@@ -152,11 +170,10 @@ class ProxyDesign(
     }
 
     fun requestUrlTesting() {
-        urlTesting = true
+        adapter.states[binding.pagesView.currentItem].urlTesting = true
+        updateUrlTestButtonStatus()
 
         requests.trySend(Request.UrlTest(binding.pagesView.currentItem))
-
-        updateUrlTestButtonStatus()
     }
 
     private fun updateUrlTestButtonStatus() {

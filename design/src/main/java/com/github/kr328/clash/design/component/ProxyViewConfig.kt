@@ -2,6 +2,8 @@ package com.github.kr328.clash.design.component
 
 import android.content.Context
 import android.graphics.Color
+import androidx.core.content.ContextCompat
+import androidx.core.graphics.ColorUtils
 import com.github.kr328.clash.design.R
 import com.github.kr328.clash.design.util.getPixels
 import com.github.kr328.clash.design.util.resolveThemedColor
@@ -9,6 +11,9 @@ import com.github.kr328.clash.design.util.resolveThemedResourceId
 
 class ProxyViewConfig(val context: Context, var proxyLine: Int) {
     private val colorSurface = context.resolveThemedColor(com.google.android.material.R.attr.colorSurface)
+    private val colorBackground = context.resolveThemedColor(android.R.attr.colorBackground)
+    private val delayErrorDark = ContextCompat.getColor(context, R.color.color_error)
+    private val delayErrorLight = ContextCompat.getColor(context, R.color.color_proxy_delay_error_light)
 
     val clickableBackground =
         context.resolveThemedResourceId(android.R.attr.selectableItemBackground)
@@ -37,4 +42,10 @@ class ProxyViewConfig(val context: Context, var proxyLine: Int) {
 
     val cardRadius = context.getPixels(R.dimen.proxy_card_radius).toFloat()
     var cardOffset = context.getPixels(R.dimen.proxy_card_offset).toFloat()
+
+    fun delayErrorColor(background: Int): Int {
+        val opaqueBackground = ColorUtils.compositeColors(background, colorBackground)
+        return if (ColorUtils.calculateContrast(delayErrorDark, opaqueBackground) >=
+            ColorUtils.calculateContrast(delayErrorLight, opaqueBackground)) delayErrorDark else delayErrorLight
+    }
 }

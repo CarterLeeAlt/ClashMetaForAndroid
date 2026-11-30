@@ -5,7 +5,11 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
 import com.github.kr328.clash.core.model.Proxy
+import com.github.kr328.clash.core.model.ProxyDelayStatus
+import com.github.kr328.clash.design.R
 import com.github.kr328.clash.design.model.ProxyState
+import com.github.kr328.clash.design.model.ProxyDelayState
+import java.util.Locale
 import kotlin.math.absoluteValue
 import kotlin.math.max
 
@@ -13,7 +17,8 @@ class ProxyViewState(
     val config: ProxyViewConfig,
     val proxy: Proxy,
     private val parent: ProxyState,
-    private val link: ProxyState?
+    private val link: ProxyState?,
+    var delayState: ProxyDelayState,
 ) {
     val paint = Paint()
     val rect = Rect()
@@ -24,8 +29,10 @@ class ProxyViewState(
     var delayText: String = ""
     var background: Int = config.unselectedBackground
     var controls: Int = config.unselectedControl
+    var delayColor: Int = controls
 
-    private var delay: Int = 0
+    private var delay: Int = -1
+    private var delayStatus: ProxyDelayStatus? = null
     private var selected: Boolean = false
     private var parentNow: String = ""
     private var linkNow: String? = null
@@ -56,9 +63,16 @@ class ProxyViewState(
             subtitle = proxy.subtitle
         }
 
-        if (delay != proxy.delay) {
-            delay = proxy.delay
-            delayText = if (proxy.delay in 0..Short.MAX_VALUE) proxy.delay.toString() else ""
+        if (delay != delayState.delay || delayStatus != delayState.status) {
+            delay = delayState.delay
+            delayStatus = delayState.status
+            delayText = when (delayState.status) {
+                ProxyDelayStatus.Untested, ProxyDelayStatus.Testing -> ""
+                ProxyDelayStatus.Success -> String.format(Locale.ROOT, config.context.getString(R.string.proxy_delay_success), delayState.delay)
+                ProxyDelayStatus.Failure -> config.context.getString(R.string.proxy_delay_failed)
+                ProxyDelayStatus.Timeout -> config.context.getString(R.string.proxy_delay_timeout)
+                ProxyDelayStatus.NotApplicable -> config.context.getString(R.string.proxy_delay_not_applicable)
+            }
         }
 
         if (parentNow !== parent.now) {
@@ -118,6 +132,11 @@ class ProxyViewState(
 
                 invalidate = true
             }
+        }
+
+        delayColor = when (delayState.status) {
+            ProxyDelayStatus.Failure, ProxyDelayStatus.Timeout -> config.delayErrorColor(background)
+            else -> controls
         }
 
         lastFrameTime = frameTime

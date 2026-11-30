@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"cfa/native/app"
+	"cfa/native/tunnel"
 
 	"github.com/metacubex/mihomo/common/yaml"
 	"github.com/metacubex/mihomo/config"
@@ -76,6 +77,7 @@ func Load(path string) error {
 	}
 
 	// like hub.Parse()
+	tunnel.ResetProxyDelayTests()
 	hub.ApplyConfig(cfg)
 
 	app.ApplySubtitlePattern(rawCfg.ClashForAndroid.UiSubtitlePattern)
@@ -91,5 +93,6 @@ func LoadDefault() {
 		panic(err.Error())
 	}
 
+	tunnel.ResetProxyDelayTests()
 	hub.ApplyConfig(cfg)
 }

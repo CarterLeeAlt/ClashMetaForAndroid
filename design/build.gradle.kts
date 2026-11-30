@@ -4,6 +4,10 @@ plugins {
     id("com.android.library")
 }
 
+android {
+    testOptions.unitTests.isIncludeAndroidResources = true
+}
+
 dependencies {
     implementation(project(":common"))
     implementation(project(":core"))
@@ -19,4 +23,7 @@ dependencies {
     implementation(libs.androidx.viewpager)
     implementation(libs.google.material)
     implementation(libs.zxing.core)
+
+    testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
 }

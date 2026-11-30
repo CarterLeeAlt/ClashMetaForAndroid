@@ -60,7 +60,7 @@ class ConfigurationModule(service: Service) : Module<ConfigurationModule.LoadExc
                 Clash.load(service.importedDir.resolve(active.uuid.toString())).await()
 
                 val remove = SelectionDao().querySelections(active.uuid)
-                    .filterNot { Clash.patchSelector(it.proxy, it.selected) }
+                    .filterNot { Clash.patchSelector(it.proxy, it.selected, closeConnections = false) }
                     .map { it.proxy }
 
                 SelectionDao().removeSelections(active.uuid, remove)

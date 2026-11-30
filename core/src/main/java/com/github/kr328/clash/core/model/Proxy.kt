@@ -12,7 +12,9 @@ data class Proxy(
     val subtitle: String,
     val type: String,
     val delay: Int,
+    val delayStatus: ProxyDelayStatus,
     var isGroup: Boolean,
+    var delayChain: List<String>,
 ) : Parcelable {
     override fun writeToParcel(parcel: Parcel, flags: Int) {
         Parcelizer.encodeToParcel(serializer(), parcel, this)

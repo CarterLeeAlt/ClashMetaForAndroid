@@ -65,13 +65,23 @@ func queryGroup(name C.c_string, sortMode C.c_string) *C.char {
 	return marshalJson(response)
 }
 
-//export healthCheck
-func healthCheck(completable unsafe.Pointer, name C.c_string) {
+//export testProxyGroup
+func testProxyGroup(completable, callback unsafe.Pointer, id C.int64_t, name C.c_string) {
+	ctx := tunnel.StartProxyDelayTest(int64(id))
 	go func(name string) {
-		tunnel.HealthCheck(name)
-
-		C.complete(completable, nil)
+		defer C.release_object(completable)
+		defer C.release_object(callback)
+		defer tunnel.FinishProxyDelayTest(int64(id))
+		err := tunnel.TestProxyGroup(ctx, name, func(result tunnel.ProxyDelayResult) bool {
+			return C.proxy_delay_report(callback, marshalJson(result)) != 0
+		})
+		C.complete(completable, marshalString(err))
 	}(C.GoString(name))
+}
+
+//export cancelProxyDelayTest
+func cancelProxyDelayTest(id C.int64_t) {
+	tunnel.CancelProxyDelayTest(int64(id))
 }
 
 //export healthCheckAll
@@ -80,11 +90,11 @@ func healthCheckAll() {
 }
 
 //export patchSelector
-func patchSelector(selector, name C.c_string) C.int {
+func patchSelector(selector, name C.c_string, closeConnections C.int) C.int {
 	s := C.GoString(selector)
 	n := C.GoString(name)
 
-	if tunnel.PatchSelector(s, n) {
+	if tunnel.PatchSelector(s, n, closeConnections != 0) {
 		return 1
 	}
 

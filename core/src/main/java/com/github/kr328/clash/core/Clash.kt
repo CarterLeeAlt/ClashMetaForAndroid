@@ -13,8 +13,10 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
 import java.net.InetSocketAddress
+import java.util.concurrent.atomic.AtomicLong
 
 object Clash {
+    private val proxyDelayTestId = AtomicLong()
     enum class OverrideSlot {
         Persist, Session
     }
@@ -119,18 +121,24 @@ object Clash {
             ?: ProxyGroup("Unknown", emptyList(), "")
     }
 
-    fun healthCheck(name: String): CompletableDeferred<Unit> {
-        return CompletableDeferred<Unit>().apply {
-            Bridge.nativeHealthCheck(this, name)
+    fun testProxyGroup(name: String, report: (ProxyDelayResult) -> Boolean): CompletableDeferred<Unit> {
+        val result = CompletableDeferred<Unit>()
+        val id = proxyDelayTestId.incrementAndGet()
+        Bridge.nativeTestProxyGroup(result, ProxyDelayCallback { json ->
+            report(Json.decodeFromString(ProxyDelayResult.serializer(), json))
+        }, id, name)
+        result.invokeOnCompletion { error ->
+            if (error != null) Bridge.nativeCancelProxyDelayTest(id)
         }
+        return result
     }
 
     fun healthCheckAll() {
         Bridge.nativeHealthCheckAll()
     }
 
-    fun patchSelector(selector: String, name: String): Boolean {
-        return Bridge.nativePatchSelector(selector, name)
+    fun patchSelector(selector: String, name: String, closeConnections: Boolean): Boolean {
+        return Bridge.nativePatchSelector(selector, name, closeConnections)
     }
 
     fun fetchAndValid(

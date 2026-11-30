@@ -15,7 +15,7 @@ interface IClashManager {
 
     fun patchSelector(group: String, name: String): Boolean
 
-    suspend fun healthCheck(group: String)
+    suspend fun testProxyGroup(group: String, observer: IProxyDelayObserver)
     suspend fun updateProvider(type: Provider.Type, name: String)
 
     fun queryOverride(slot: Clash.OverrideSlot): ConfigurationOverride
