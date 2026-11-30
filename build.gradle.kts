@@ -20,6 +20,18 @@ buildscript {
     }
 }
 
+val releaseSigningProperties = rootProject.file("signing.properties").takeIf { it.exists() }?.let { source ->
+    Properties().apply {
+        source.inputStream().use(this::load)
+        for (key in listOf("keystore.path", "keystore.password", "key.alias", "key.password")) {
+            require(!getProperty(key).isNullOrBlank()) { "Missing signing property: $key" }
+        }
+        require(rootProject.file(getProperty("keystore.path")).isFile) {
+            "Signing keystore does not exist; check keystore.path"
+        }
+    }
+}
+
 subprojects {
     repositories {
         mavenCentral()
@@ -144,14 +156,9 @@ subprojects {
         }
 
         signingConfigs {
-            val keystore = rootProject.file("signing.properties")
-            if (keystore.exists()) {
+            releaseSigningProperties?.let { prop ->
                 create("release") {
-                    val prop = Properties().apply {
-                        keystore.inputStream().use(this::load)
-                    }
-
-                    storeFile = rootProject.file("release.keystore")
+                    storeFile = rootProject.file(prop.getProperty("keystore.path"))
                     storePassword = prop.getProperty("keystore.password")!!
                     keyAlias = prop.getProperty("key.alias")!!
                     keyPassword = prop.getProperty("key.password")!!

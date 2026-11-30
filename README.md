@@ -55,11 +55,12 @@ Opening the app or its log list saves new process-exit records reported by Andro
    custom.application.id=com.my.compile.clash
    # remove application id suffix, or the applicaion id will be 'com.github.metacubex.clash.alpha'
    remove.suffix=true
+   ```
 
 5. Create `signing.properties` in project root with
 
    ```properties
-   keystore.path=/path/to/keystore/file
+   keystore.path=.signing/cmfa-release.p12
    keystore.password=<key store password>
    key.alias=<key alias>
    key.password=<key password>
@@ -70,6 +71,21 @@ Opening the app or its log list saves new process-exit records reported by Andro
    ```bash
    ./gradlew app:assembleAlphaRelease
    ```
+
+### Release Signing in GitHub Actions
+
+Configure these repository Actions secrets from the same PKCS12 keystore used for local releases:
+
+| Secret | Value |
+| --- | --- |
+| `SIGNING_KEYSTORE_BASE64` | The keystore file encoded as a single Base64 string |
+| `SIGNING_STORE_PASSWORD` | Keystore password |
+| `SIGNING_KEY_ALIAS` | Private-key alias |
+| `SIGNING_KEY_PASSWORD` | Private-key password |
+
+Both release workflows run `.github/scripts/PrepareSigning.java` with Java 21 before compiling. It checks all four values, opens the keystore and private key, and verifies the certificate against the release certificate fingerprint recorded in that script. It writes `.signing/ci-release.p12` and `signing.properties` only after validation. Use a clean workspace for this step. The files and passwords are excluded from source control; the workflow logs only the public certificate fingerprint.
+
+Pushes to `main` build and publish the Alpha variant (`com.github.metacubex.clash.alpha`). The manually dispatched release workflow builds Meta (`com.github.metacubex.clash.meta`), matching the installed Meta application's package and release certificate. Android updates also require a compatible version code. Build Debug uses a debug certificate and is intended for compilation checks.
 
 ### Automation
 

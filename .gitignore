@@ -32,6 +32,8 @@ app/src/main/assets
 
 # KeyStore
 signing.properties
+.signing/
+*.p12
 *.keystore
 *.jks
 
