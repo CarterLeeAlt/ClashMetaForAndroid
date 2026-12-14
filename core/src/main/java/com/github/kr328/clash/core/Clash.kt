@@ -21,6 +21,10 @@ object Clash {
         Persist, Session
     }
 
+    enum class NetworkState(val value: Int) {
+        Unknown(0), Available(1), Offline(2)
+    }
+
     private val ConfigurationOverrideJson = Json {
         ignoreUnknownKeys = true
         encodeDefaults = false
@@ -52,8 +56,8 @@ object Clash {
         return Bridge.nativeQueryTrafficTotal()
     }
 
-    fun notifyDnsChanged(dns: List<String>) {
-        Bridge.nativeNotifyDnsChanged(dns.toSet().joinToString(separator = ","))
+    fun notifyNetworkChanged(state: NetworkState, generationChanged: Boolean, dns: List<String>) {
+        Bridge.nativeNotifyNetworkChanged(state.value, generationChanged, dns.joinToString(","))
     }
 
     fun notifyTimeZoneChanged(name: String, offset: Int) {

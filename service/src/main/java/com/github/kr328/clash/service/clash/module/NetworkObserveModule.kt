@@ -7,69 +7,67 @@ import androidx.core.content.getSystemService
 import com.github.kr328.clash.common.log.Log
 import com.github.kr328.clash.core.Clash
 import com.github.kr328.clash.service.util.asSocketAddressText
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.net.InetAddress
-import java.util.concurrent.ConcurrentHashMap
 
-class NetworkObserveModule(service: Service) : Module<Network>(service) {
+class NetworkObserveModule(service: Service) : Module<Network?>(service) {
     private val connectivity = service.getSystemService<ConnectivityManager>()!!
-    private val networks: Channel<Network> = Channel(Channel.UNLIMITED)
-    private val request = NetworkRequest.Builder().apply {
-        addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
-        addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            addCapability(NetworkCapabilities.NET_CAPABILITY_FOREGROUND)
-        }
-        addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)
-    }.build()
-
-    private data class NetworkInfo(
-        @Volatile var losingMs: Long = 0,
-        @Volatile var dnsList: List<InetAddress> = emptyList()
-    ) {
-        fun isAvailable(): Boolean = losingMs < System.currentTimeMillis()
+    private val tracker = NetworkStateTracker<Network>()
+    private val changes = Channel<NetworkStateTracker<Network>.() -> NetworkStateTracker.Change<Network>?>(
+        Channel.UNLIMITED
+    )
+    private val requiredCapabilities = buildList {
+        add(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+        add(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        add(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)
+        add(NetworkCapabilities.NET_CAPABILITY_TRUSTED)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) add(NetworkCapabilities.NET_CAPABILITY_FOREGROUND)
     }
-
-    private val networkInfos = ConcurrentHashMap<Network, NetworkInfo>()
-
-    @Volatile
-    private var curDnsList = emptyList<String>()
+    private val request = NetworkRequest.Builder().apply {
+        requiredCapabilities.forEach { addCapability(it) }
+    }.build()
 
     private val callback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
-            Log.i("NetworkObserve onAvailable network=$network")
-            networkInfos[network] = NetworkInfo()
+            changes.trySend {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    onAvailable(network)
+                } else {
+                    // Initial capability and link callbacks are only guaranteed starting at API 26.
+                    onAvailable(
+                        network,
+                        readConnectivity { connectivity.getNetworkCapabilities(network) }?.toCandidateCapabilities(),
+                        readConnectivity { connectivity.getLinkProperties(network) }?.toCandidateLink(),
+                    )
+                }
+            }
         }
 
-        override fun onLosing(network: Network, maxMsToLive: Int) {
-            Log.i("NetworkObserve onLosing network=$network")
-            networkInfos[network]?.losingMs = System.currentTimeMillis() + maxMsToLive
-            notifyDnsChange()
-
-            networks.trySend(network)
-        }
-
-        override fun onLost(network: Network) {
-            Log.i("NetworkObserve onLost network=$network")
-            networkInfos.remove(network)
-            notifyDnsChange()
-
-            networks.trySend(network)
+        override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+            val capabilities = networkCapabilities.toCandidateCapabilities()
+            changes.trySend { onCapabilitiesChanged(network, capabilities) }
         }
 
         override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
-            Log.i("NetworkObserve onLinkPropertiesChanged network=$network $linkProperties")
-            networkInfos[network]?.dnsList = linkProperties.dnsServers
-            notifyDnsChange()
+            val link = linkProperties.toCandidateLink()
+            changes.trySend { onLinkPropertiesChanged(network, link) }
+        }
 
-            networks.trySend(network)
+        override fun onLosing(network: Network, maxMsToLive: Int) {
+            changes.trySend { onLosing(network, maxMsToLive) }
+        }
+
+        override fun onLost(network: Network) {
+            changes.trySend { onLost(network) }
         }
 
         override fun onUnavailable() {
-            Log.i("NetworkObserve onUnavailable")
+            changes.trySend { onUnavailable() }
         }
     }
 
@@ -86,69 +84,85 @@ class NetworkObserveModule(service: Service) : Module<Network>(service) {
         }
     }
 
-    private fun unregister(): Boolean {
+    private fun unregister() {
         Log.i("NetworkObserve start unregister")
         try {
             connectivity.unregisterNetworkCallback(callback)
         } catch (e: Exception) {
             Log.w("NetworkObserve unregister failed", e)
         }
-
-        return false
     }
 
-    private fun networkToInt(entry: Map.Entry<Network, NetworkInfo>): Int {
-        val capabilities = connectivity.getNetworkCapabilities(entry.key)
-        // calculate priority based on transport type, available state
-        // lower value means higher priority
-        // wifi > ethernet > usb tethering > bluetooth tethering > cellular > satellite > other
-        return when {
-            capabilities == null -> 100
-            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> 90
-            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> 0
-            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> 1
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && capabilities.hasTransport(NetworkCapabilities.TRANSPORT_USB) -> 2
-            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH) -> 3
-            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> 4
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM && capabilities.hasTransport(NetworkCapabilities.TRANSPORT_SATELLITE) -> 5
-            // TRANSPORT_LOWPAN / TRANSPORT_THREAD / TRANSPORT_WIFI_AWARE are not for general internet access, which will not set as default route.
-            else -> 20
-        } + (if (entry.value.isAvailable()) 0 else 10)
+    private inline fun <T> readConnectivity(read: () -> T): T? = try {
+        read()
+    } catch (e: SecurityException) {
+        Log.w("NetworkObserve connectivity snapshot failed", e)
+        null
     }
 
-    private fun notifyDnsChange() {
-        val dnsList = (networkInfos.asSequence().minByOrNull { networkToInt(it) }?.value?.dnsList
-            ?: emptyList()).map { x -> x.asSocketAddressText(53) }
-        val prevDnsList = curDnsList
-        if (dnsList.isNotEmpty() && prevDnsList != dnsList) {
-            Log.i("notifyDnsChange $prevDnsList -> $dnsList")
-            curDnsList = dnsList
-            Clash.notifyDnsChanged(dnsList)
+    private fun NetworkCapabilities.isUnderlyingInternet(): Boolean =
+        !hasTransport(NetworkCapabilities.TRANSPORT_VPN) && requiredCapabilities.all { hasCapability(it) }
+
+    private fun NetworkCapabilities.toCandidateCapabilities(): NetworkStateTracker.Capabilities {
+        val transport = when {
+            hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> NetworkStateTracker.Transport.Wifi
+            hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> NetworkStateTracker.Transport.Ethernet
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && hasTransport(NetworkCapabilities.TRANSPORT_USB) ->
+                NetworkStateTracker.Transport.Usb
+            hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH) -> NetworkStateTracker.Transport.Bluetooth
+            hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> NetworkStateTracker.Transport.Cellular
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM && hasTransport(NetworkCapabilities.TRANSPORT_SATELLITE) ->
+                NetworkStateTracker.Transport.Satellite
+            else -> NetworkStateTracker.Transport.Other
         }
+        val validated = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        return NetworkStateTracker.Capabilities(transport, validated, isUnderlyingInternet())
     }
 
-    override suspend fun run() {
-        register()
+    private fun LinkProperties.toCandidateLink() = NetworkStateTracker.Link(
+        ready = linkAddresses.isNotEmpty() && routes.any { it.isDefaultRoute },
+        dns = dnsServers.map { it.asSocketAddressText(53) }.distinct(),
+    )
 
+    @Suppress("DEPRECATION")
+    private fun noUnderlyingNetwork(): Boolean = readConnectivity {
+        // A null capability snapshot is inconclusive, so wait for callback evidence.
+        connectivity.allNetworks.none { connectivity.getNetworkCapabilities(it)?.isUnderlyingInternet() != false }
+    } == true
+
+    private fun notifyNetworkChanged(change: NetworkStateTracker.Change<Network>) {
+        Log.i("NetworkObserve state=${change.state} network=${change.activeNetwork} generationChanged=${change.generationChanged} dns=${change.dns}")
+        Clash.notifyNetworkChanged(change.state, change.generationChanged, change.dns)
+    }
+
+    override suspend fun run() = coroutineScope {
+        var registered = false
+        var losingRecheck: Job? = null
         try {
-            while (true) {
-                val quit = select {
-                    networks.onReceive {
-                        enqueueEvent(it)
+            registered = register()
+            if (!registered) return@coroutineScope
 
-                        false
+            // The passive callback does not report an initially empty network set.
+            if (noUnderlyingNetwork()) changes.trySend { onUnavailable() }
+            for (event in changes) {
+                val change = event(tracker)
+                losingRecheck?.cancel()
+                losingRecheck = tracker.nextLosingRecheckDelayMs()?.let { delayMs ->
+                    launch {
+                        delay(delayMs)
+                        changes.trySend { recheckLosingNetworks() }
                     }
                 }
-                if (quit) {
-                    return
-                }
+                if (change == null) continue
+                notifyNetworkChanged(change)
+                if (change.activeNetworkChanged) enqueueEvent(change.activeNetwork)
             }
         } finally {
+            losingRecheck?.cancel()
             withContext(NonCancellable) {
-                unregister()
-
-                Log.i("NetworkObserve dns = []")
-                Clash.notifyDnsChanged(emptyList())
+                changes.close()
+                if (registered) unregister()
+                notifyNetworkChanged(tracker.stop())
             }
         }
     }

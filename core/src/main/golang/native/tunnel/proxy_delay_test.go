@@ -2,10 +2,22 @@ package tunnel
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
+	"math/big"
 	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -16,6 +28,7 @@ import (
 	"github.com/metacubex/mihomo/adapter/outboundgroup"
 	"github.com/metacubex/mihomo/adapter/provider"
 	"github.com/metacubex/mihomo/common/utils"
+	"github.com/metacubex/mihomo/component/ca"
 	C "github.com/metacubex/mihomo/constant"
 	P "github.com/metacubex/mihomo/constant/provider"
 	"github.com/metacubex/mihomo/tunnel"
@@ -34,6 +47,140 @@ type delayTestProxy struct {
 type outboundErrorDialer struct {
 	C.Dialer
 	err error
+}
+
+type manualProbeAdapter struct {
+	C.ProxyAdapter
+	dial func(context.Context, *C.Metadata) (C.Conn, error)
+}
+
+func (a *manualProbeAdapter) DialContext(ctx context.Context, metadata *C.Metadata) (C.Conn, error) {
+	return a.dial(ctx, metadata)
+}
+
+func TestManualProxyDelayLeavesHealthUnchanged(t *testing.T) {
+	ResetProxyDelayTests()
+	t.Cleanup(ResetProxyDelayTests)
+	targetURL, err := url.Parse(C.DefaultTestURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := startManualProbeServer(t, targetURL)
+	outboundAdapter := &manualProbeAdapter{
+		ProxyAdapter: outbound.NewDirectWithOption(outbound.DirectOption{Name: "manual-probe"}),
+	}
+	proxy := adapter.NewProxy(outboundAdapter)
+	t.Cleanup(func() { _ = proxy.Close() })
+	dialServer := func(ctx context.Context, metadata *C.Metadata) (C.Conn, error) {
+		if metadata.Host != targetURL.Hostname() {
+			t.Errorf("unexpected probe host %q", metadata.Host)
+		}
+		conn, err := new(net.Dialer).DialContext(ctx, "tcp", server.Listener.Addr().String())
+		if err != nil {
+			return nil, err
+		}
+		return outbound.NewConn(conn, outboundAdapter), nil
+	}
+	dialFailure := errors.New("test dial failure")
+	failDial := func(context.Context, *C.Metadata) (C.Conn, error) { return nil, dialFailure }
+
+	for _, test := range []struct {
+		name   string
+		status string
+		alive  bool
+	}{
+		{"success", delaySuccess, false},
+		{"failure", delayFailure, true},
+		{"cancelled in flight", "", true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			outboundAdapter.dial = failDial
+			if test.alive {
+				outboundAdapter.dial = dialServer
+			}
+			if _, err := proxy.URLTest(context.Background(), C.DefaultTestURL, nil); (err == nil) != test.alive {
+				t.Fatalf("could not seed health state: %v", err)
+			}
+			history, extra := proxy.DelayHistory(), proxy.ExtraDelayHistories()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			switch test.status {
+			case delaySuccess:
+				outboundAdapter.dial = dialServer
+			case delayFailure:
+				outboundAdapter.dial = failDial
+			default:
+				outboundAdapter.dial = func(ctx context.Context, _ *C.Metadata) (C.Conn, error) {
+					cancel()
+					<-ctx.Done()
+					return nil, ctx.Err()
+				}
+			}
+			previousDelay, previousStatus := queryProxyDelay(proxy)
+			var results []ProxyDelayResult
+			err := runProxyDelayTests(ctx, []C.Proxy{proxy}, 3*time.Second, func(result ProxyDelayResult) bool {
+				results = append(results, result)
+				return true
+			})
+			delay, status := queryProxyDelay(proxy)
+			if test.status == "" {
+				if !errors.Is(err, context.Canceled) || len(results) != 0 || delay != previousDelay || status != previousStatus {
+					t.Fatalf("cancelled probe changed UI results: err=%v reports=%+v snapshot=%d %s", err, results, delay, status)
+				}
+			} else if err != nil || len(results) != 1 || results[0].URL != C.DefaultTestURL ||
+				status != test.status || results[0].Status != status || results[0].Delay != delay ||
+				(delay > 0) != (status == delaySuccess) {
+				t.Fatalf("unexpected UI results: err=%v reports=%+v snapshot=%d %s", err, results, delay, status)
+			}
+
+			// Proxy exposes its overall health through JSON and its per-URL health through the proxy interface.
+			var health struct{ Alive *bool }
+			data, err := proxy.MarshalJSON()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(data, &health); err != nil {
+				t.Fatal(err)
+			}
+			if health.Alive == nil || *health.Alive != test.alive || proxy.AliveForTestUrl(C.DefaultTestURL) != test.alive ||
+				!reflect.DeepEqual(proxy.DelayHistory(), history) || !reflect.DeepEqual(proxy.ExtraDelayHistories(), extra) {
+				t.Fatal("manual delay test changed proxy health or delay history")
+			}
+		})
+	}
+}
+
+func startManualProbeServer(t *testing.T, targetURL *url.URL) *httptest.Server {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	certificate := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		DNSNames:     []string{targetURL.Hostname()},
+		NotBefore:    now.Add(-time.Hour),
+		NotAfter:     now.Add(time.Hour),
+	}
+	der, err := x509.CreateCertificate(rand.Reader, certificate, certificate, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ca.AddCertificate(string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(ca.ResetCertificate)
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodHead || r.URL.Path != targetURL.Path {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	server.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}}
+	server.StartTLS()
+	t.Cleanup(server.Close)
+	return server
 }
 
 func (d outboundErrorDialer) DialContext(context.Context, string, string) (net.Conn, error) {
@@ -183,7 +330,7 @@ func (p *delayTestProxy) Unwrap(_ *C.Metadata, touch bool) C.Proxy {
 	return p.selected
 }
 
-func (p *delayTestProxy) URLTest(ctx context.Context, url string, _ utils.IntRanges[uint16]) (uint16, error) {
+func (p *delayTestProxy) ProbeURL(ctx context.Context, url string, _ utils.IntRanges[uint16]) (uint16, error) {
 	p.calls.Add(1)
 	return p.test(ctx, url)
 }

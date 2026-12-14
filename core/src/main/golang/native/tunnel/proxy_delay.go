@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/metacubex/mihomo/adapter/outboundgroup"
+	"github.com/metacubex/mihomo/component/resolver"
 	C "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/log"
 	"github.com/metacubex/mihomo/tunnel"
@@ -186,7 +187,15 @@ func testProxyDelay(parent context.Context, proxy C.Proxy, timeout time.Duration
 	started := time.Now()
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
-	delay, err := proxy.URLTest(ctx, C.DefaultTestURL, nil)
+	var delay uint16
+	var err error
+	if prober, ok := proxy.(C.URLProber); ok {
+		probeCtx, stop := resolver.CurrentNetwork().Bind(ctx)
+		defer stop()
+		delay, err = prober.ProbeURL(probeCtx, C.DefaultTestURL, nil)
+	} else {
+		err = errors.New("proxy does not support manual delay probes")
+	}
 	result := ProxyDelayResult{
 		Name:           proxy.Name(),
 		URL:            C.DefaultTestURL,
